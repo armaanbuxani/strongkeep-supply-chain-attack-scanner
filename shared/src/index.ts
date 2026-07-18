@@ -17,6 +17,34 @@ export interface ParseWarning {
   path: string;
 }
 
+export interface OsvScanWarning {
+  code: "OSV_BATCH_FAILED";
+  message: string;
+  dependencyCount: number;
+}
+
+export type ScanWarning = ParseWarning | OsvScanWarning;
+
+export interface VulnerabilityMatch {
+  id: string;
+  modified: string;
+}
+
+export interface DependencyVulnerabilityMatch {
+  dependency: InstalledDependency;
+  vulnerabilities: VulnerabilityMatch[];
+}
+
+export type ScanCompletionStatus = "complete" | "partial";
+
+export interface ScanSummary {
+  dependenciesScanned: number;
+  dependenciesUnchecked: number;
+  affectedPackages: number;
+  uniqueVulnerabilities: number;
+  findings: number;
+}
+
 export interface ScanSuccessResponse {
   message: string;
 
@@ -31,8 +59,14 @@ export interface ScanSuccessResponse {
     installationCount: number;
   };
 
+  scan: {
+    completionStatus: ScanCompletionStatus;
+    summary: ScanSummary;
+  };
+
   dependencies: InstalledDependency[];
-  warnings: ParseWarning[];
+  matches: DependencyVulnerabilityMatch[];
+  warnings: ScanWarning[];
 }
 
 export type ApiErrorCode =
@@ -44,6 +78,7 @@ export type ApiErrorCode =
   | "UNSUPPORTED_LOCKFILE_VERSION"
   | "PAYLOAD_TOO_LARGE"
   | "UNSUPPORTED_MEDIA_TYPE"
+  | "OSV_UNAVAILABLE"
   | "INTERNAL_ERROR";
 
 export interface ApiErrorResponse {

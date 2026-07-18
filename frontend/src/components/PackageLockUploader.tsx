@@ -5,7 +5,7 @@ import type {
   ScanSuccessResponse,
 } from "@supply-chain-scan/shared";
 
-import DependencyList from "./DependencyList";
+import ScanResults from "./ScanResults";
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -46,7 +46,7 @@ export default function PackageLockUploader() {
   const [error, setError] = useState<string | null>(null);
 
   const [uploadResult, setUploadResult] =
-  useState<ScanSuccessResponse | null>(null);
+    useState<ScanSuccessResponse | null>(null);
 
   function selectFile(file: File) {
     const validationError = validateFile(file);
@@ -94,22 +94,23 @@ export default function PackageLockUploader() {
     try {
       // Explicitly read the file contents inside the browser.
       const fileContents = await selectedFile.text();
+      const normalizedContents = fileContents.replace(/^\uFEFF/, "");
 
-      if (fileContents.trim().length === 0) {
+      if (normalizedContents.trim().length === 0) {
         throw new Error("The selected file is empty.");
       }
 
       // Give immediate feedback in the browser. The backend repeats
       // this validation because client-side validation cannot be trusted.
       try {
-        JSON.parse(fileContents);
+        JSON.parse(normalizedContents);
       } catch {
         throw new Error("The selected file does not contain valid JSON.");
       }
 
       const result = await uploadPackageLock(
         selectedFile.name,
-        fileContents,
+        normalizedContents,
       );
 
       setUploadResult(result);
@@ -135,15 +136,15 @@ export default function PackageLockUploader() {
   }
 
   return (
-    <section className="w-full max-w-3xl rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-2xl shadow-black/20 sm:p-8">
+    <section className="mx-auto w-full max-w-3xl rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-2xl shadow-black/20 sm:p-8">
       <div className="mb-6">
         <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
           Dependency vulnerability scanner
         </p>
 
-        <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+        <h2 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
           Upload a package lockfile
-        </h1>
+        </h2>
 
         <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
           Choose or drag in an npm package-lock JSON file. The file is
@@ -248,12 +249,18 @@ export default function PackageLockUploader() {
         )}
 
         {uploadResult && (
-          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+          <div
+            className={`rounded-lg border px-4 py-3 text-sm ${
+              uploadResult.scan.completionStatus === "partial"
+                ? "border-amber-500/30 bg-amber-500/10 text-amber-100"
+                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+            }`}
+          >
             <p className="font-medium">
               {uploadResult.message}
             </p>
 
-            <p className="mt-1 text-emerald-300/80">
+            <p className="mt-1 opacity-80">
               Received {uploadResult.file.name} ·{" "}
               {formatFileSize(uploadResult.file.sizeBytes)}
             </p>
@@ -291,15 +298,15 @@ export default function PackageLockUploader() {
               />
             </svg>
 
-            Uploading and validating…
+            Scanning dependencies…
           </>
         ) : (
           "Upload package-lock.json"
         )}
-            </button>
+      </button>
 
       {uploadResult && (
-        <DependencyList result={uploadResult} />
+        <ScanResults result={uploadResult} />
       )}
     </section>
   );

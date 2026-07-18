@@ -46,31 +46,6 @@ export default function DependencyList({
         </div>
       </div>
 
-      {result.warnings.length > 0 && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
-          <p className="font-medium">
-            Parsed with{" "}
-            {result.warnings.length} warning
-            {result.warnings.length === 1
-              ? ""
-              : "s"}
-          </p>
-
-          <ul className="mt-2 space-y-1 text-amber-200/80">
-            {result.warnings.map(
-              (warning, index) => (
-                <li
-                  key={`${warning.code}-${warning.path}-${index}`}
-                >
-                  {warning.message}{" "}
-                  <code>{warning.path}</code>
-                </li>
-              ),
-            )}
-          </ul>
-        </div>
-      )}
-
       <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950/60">
         <div className="border-b border-slate-800 px-4 py-3">
           <h2

@@ -14,6 +14,10 @@ import {
   PackageLockParseError,
   parsePackageLock,
 } from "../parsers/packageLockParser.js";
+import {
+  scanDependencies,
+  VulnerabilityScanUnavailableError,
+} from "../services/scanService.js";
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -41,11 +45,12 @@ scanRouter.post(
 
   text({ limit: MAX_FILE_SIZE_BYTES }),
 
-  (
+  async (
     req: Request,
     res: Response<
       ScanSuccessResponse | ApiErrorResponse
     >,
+    next: NextFunction,
   ) => {
     const encodedFileName =
       req.header("x-file-name");
@@ -63,8 +68,7 @@ scanRouter.post(
     let fileName: string;
 
     try {
-      fileName =
-        decodeURIComponent(encodedFileName);
+      fileName = decodeURIComponent(encodedFileName);
     } catch {
       res.status(400).json({
         error: {
@@ -76,9 +80,7 @@ scanRouter.post(
       return;
     }
 
-    if (
-      !fileName.toLowerCase().endsWith(".json")
-    ) {
+    if (!fileName.toLowerCase().endsWith(".json")) {
       res.status(400).json({
         error: {
           code: "INVALID_FILE_NAME",
@@ -108,8 +110,24 @@ scanRouter.post(
       const dependencyCount =
         parsedLockfile.dependencies.length;
 
+      const vulnerabilityScan =
+        await scanDependencies(
+          parsedLockfile.dependencies,
+        );
+
+      const affectedPackageCount =
+        vulnerabilityScan.summary.affectedPackages;
+
+      const completionMessage =
+        vulnerabilityScan.completionStatus ===
+        "partial"
+          ? "The vulnerability check completed with partial results."
+          : "The vulnerability check completed successfully.";
+
       res.status(200).json({
-        message: `Parsed ${dependencyCount} unique installed package version${
+        message: `${completionMessage} Found ${affectedPackageCount} affected package${
+          affectedPackageCount === 1 ? "" : "s"
+        } across ${dependencyCount} unique installed package version${
           dependencyCount === 1 ? "" : "s"
         }.`,
 
@@ -124,22 +142,27 @@ scanRouter.post(
         lockfile: {
           version:
             parsedLockfile.lockfileVersion,
-
           dependencyCount,
-
           installationCount:
             parsedLockfile.installationCount,
         },
 
+        scan: {
+          completionStatus:
+            vulnerabilityScan.completionStatus,
+          summary: vulnerabilityScan.summary,
+        },
+
         dependencies:
           parsedLockfile.dependencies,
-
-        warnings: parsedLockfile.warnings,
+        matches: vulnerabilityScan.matches,
+        warnings: [
+          ...parsedLockfile.warnings,
+          ...vulnerabilityScan.warnings,
+        ],
       });
     } catch (error) {
-      if (
-        error instanceof PackageLockParseError
-      ) {
+      if (error instanceof PackageLockParseError) {
         res.status(400).json({
           error: {
             code: error.code,
@@ -149,7 +172,20 @@ scanRouter.post(
         return;
       }
 
-      throw error;
+      if (
+        error instanceof
+        VulnerabilityScanUnavailableError
+      ) {
+        res.status(502).json({
+          error: {
+            code: "OSV_UNAVAILABLE",
+            message: error.message,
+          },
+        });
+        return;
+      }
+
+      next(error);
     }
   },
 );

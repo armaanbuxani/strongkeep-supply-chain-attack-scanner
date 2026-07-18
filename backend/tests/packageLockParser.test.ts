@@ -215,4 +215,99 @@ describe("parsePackageLock", () => {
       );
     },
   );
+
+  it("skips local workspace and linked package entries", () => {
+    const result = parsePackageLock(
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          "": {},
+          shared: {
+            name: "@example/shared",
+            version: "0.0.0",
+          },
+          "node_modules/@example/shared": {
+            resolved: "shared",
+            link: true,
+          },
+          "node_modules/axios": {
+            version: "1.7.0",
+          },
+        },
+      }),
+    );
+    expect(result.dependencies).toEqual([
+      {
+        name: "axios",
+        version: "1.7.0",
+        paths: ["node_modules/axios"],
+      },
+    ]);
+  });
+
+  it(
+    "keeps different installed versions of the same package separate",
+    () => {
+      const result = parsePackageLock(
+        JSON.stringify({
+          lockfileVersion: 3,
+
+          packages: {
+            "": {},
+
+            "node_modules/lodash": {
+              version: "4.17.21",
+            },
+
+            "node_modules/example/node_modules/lodash": {
+              version: "4.17.11",
+            },
+          },
+        }),
+      );
+
+      expect(result.dependencies).toEqual([
+        {
+          name: "lodash",
+          version: "4.17.11",
+          paths: [
+            "node_modules/example/node_modules/lodash",
+          ],
+        },
+
+        {
+          name: "lodash",
+          version: "4.17.21",
+          paths: ["node_modules/lodash"],
+        },
+      ]);
+    },
+  );
+
+  it(
+    "supports JSON containing a UTF-8 byte-order mark",
+    () => {
+      const result = parsePackageLock(
+        `\uFEFF${JSON.stringify({
+          lockfileVersion: 3,
+
+          packages: {
+            "": {},
+
+            "node_modules/axios": {
+              version: "1.7.0",
+            },
+          },
+        })}`,
+      );
+
+      expect(result.dependencies).toEqual([
+        {
+          name: "axios",
+          version: "1.7.0",
+          paths: ["node_modules/axios"],
+        },
+      ]);
+    },
+  );
 });

@@ -150,10 +150,6 @@ export function parsePackageLock(
   for (const [packagePath, packageEntry] of Object.entries(
     parsedJson.packages,
   )) {
-    /*
-     * The empty-string entry represents the application itself,
-     * not an installed dependency.
-     */
     if (packagePath === "") {
       continue;
     }
@@ -165,11 +161,22 @@ export function parsePackageLock(
           "Skipped a package entry because it is not an object.",
         path: packagePath,
       });
+
+      continue;
+    }
+
+    const normalizedPath =
+      packagePath.replaceAll("\\", "/");
+
+    if (
+      packageEntry.link === true ||
+      !normalizedPath.includes("node_modules/")
+    ) {
       continue;
     }
 
     const name = getPackageName(
-      packagePath,
+      normalizedPath,
       packageEntry,
     );
 
@@ -198,9 +205,6 @@ export function parsePackageLock(
     }
 
     installationCount += 1;
-
-    const normalizedPath =
-      packagePath.replaceAll("\\", "/");
 
     const normalizedVersion = version.trim();
 

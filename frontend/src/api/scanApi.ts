@@ -1,8 +1,10 @@
 import type {
   ApiErrorResponse,
+  DependencyVulnerabilityMatch,
   InstalledDependency,
-  ParseWarning,
   ScanSuccessResponse,
+  ScanWarning,
+  VulnerabilityMatch,
 } from "@supply-chain-scan/shared";
 
 function isRecord(
@@ -39,15 +41,45 @@ function isInstalledDependency(
   );
 }
 
-function isParseWarning(
+function isVulnerabilityMatch(
   value: unknown,
-): value is ParseWarning {
+): value is VulnerabilityMatch {
   return (
     isRecord(value) &&
-    typeof value.code === "string" &&
-    typeof value.message === "string" &&
-    typeof value.path === "string"
+    typeof value.id === "string" &&
+    typeof value.modified === "string"
   );
+}
+
+function isDependencyVulnerabilityMatch(
+  value: unknown,
+): value is DependencyVulnerabilityMatch {
+  return (
+    isRecord(value) &&
+    isInstalledDependency(value.dependency) &&
+    Array.isArray(value.vulnerabilities) &&
+    value.vulnerabilities.every(
+      isVulnerabilityMatch,
+    )
+  );
+}
+
+function isScanWarning(
+  value: unknown,
+): value is ScanWarning {
+  if (
+    !isRecord(value) ||
+    typeof value.code !== "string" ||
+    typeof value.message !== "string"
+  ) {
+    return false;
+  }
+
+  if (value.code === "OSV_BATCH_FAILED") {
+    return typeof value.dependencyCount === "number";
+  }
+
+  return typeof value.path === "string";
 }
 
 function isScanSuccessResponse(
@@ -57,28 +89,44 @@ function isScanSuccessResponse(
     !isRecord(value) ||
     !isRecord(value.file) ||
     !isRecord(value.lockfile) ||
+    !isRecord(value.scan) ||
+    !isRecord(value.scan.summary) ||
     !Array.isArray(value.dependencies) ||
+    !Array.isArray(value.matches) ||
     !Array.isArray(value.warnings)
   ) {
     return false;
   }
 
+  const summary = value.scan.summary;
+
   return (
     typeof value.message === "string" &&
     typeof value.file.name === "string" &&
     typeof value.file.sizeBytes === "number" &&
-    (
-      value.lockfile.version === 2 ||
-      value.lockfile.version === 3
-    ) &&
+    (value.lockfile.version === 2 ||
+      value.lockfile.version === 3) &&
     typeof value.lockfile.dependencyCount ===
       "number" &&
     typeof value.lockfile.installationCount ===
       "number" &&
+    (value.scan.completionStatus === "complete" ||
+      value.scan.completionStatus === "partial") &&
+    typeof summary.dependenciesScanned ===
+      "number" &&
+    typeof summary.dependenciesUnchecked ===
+      "number" &&
+    typeof summary.affectedPackages === "number" &&
+    typeof summary.uniqueVulnerabilities ===
+      "number" &&
+    typeof summary.findings === "number" &&
     value.dependencies.every(
       isInstalledDependency,
     ) &&
-    value.warnings.every(isParseWarning)
+    value.matches.every(
+      isDependencyVulnerabilityMatch,
+    ) &&
+    value.warnings.every(isScanWarning)
   );
 }
 
@@ -91,15 +139,12 @@ export async function uploadPackageLock(
   try {
     response = await fetch("/api/scan", {
       method: "POST",
-
       headers: {
         "Content-Type":
           "text/plain; charset=utf-8",
-
         "X-File-Name":
           encodeURIComponent(fileName),
       },
-
       body: fileContents,
     });
   } catch {
@@ -123,9 +168,7 @@ export async function uploadPackageLock(
     );
   }
 
-  if (
-    !isScanSuccessResponse(responseBody)
-  ) {
+  if (!isScanSuccessResponse(responseBody)) {
     throw new Error(
       "The backend returned an unexpected response.",
     );
