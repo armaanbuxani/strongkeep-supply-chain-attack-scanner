@@ -1,61 +1,105 @@
 import type {
   ApiErrorResponse,
-  UploadSuccessResponse,
-} from "../types/api";
+  InstalledDependency,
+  ParseWarning,
+  ScanSuccessResponse,
+} from "@supply-chain-scan/shared";
 
-function isApiErrorResponse(value: unknown): value is ApiErrorResponse {
-  if (typeof value !== "object" || value === null || !("error" in value)) {
-    return false;
-  }
-
-  const error = value.error;
-
+function isRecord(
+  value: unknown,
+): value is Record<string, unknown> {
   return (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    typeof error.message === "string"
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
   );
 }
 
-function isUploadSuccessResponse(
+function isApiErrorResponse(
   value: unknown,
-): value is UploadSuccessResponse {
+): value is ApiErrorResponse {
+  return (
+    isRecord(value) &&
+    isRecord(value.error) &&
+    typeof value.error.message === "string"
+  );
+}
+
+function isInstalledDependency(
+  value: unknown,
+): value is InstalledDependency {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.version === "string" &&
+    Array.isArray(value.paths) &&
+    value.paths.every(
+      (path) => typeof path === "string",
+    )
+  );
+}
+
+function isParseWarning(
+  value: unknown,
+): value is ParseWarning {
+  return (
+    isRecord(value) &&
+    typeof value.code === "string" &&
+    typeof value.message === "string" &&
+    typeof value.path === "string"
+  );
+}
+
+function isScanSuccessResponse(
+  value: unknown,
+): value is ScanSuccessResponse {
   if (
-    typeof value !== "object" ||
-    value === null ||
-    !("message" in value) ||
-    !("file" in value)
+    !isRecord(value) ||
+    !isRecord(value.file) ||
+    !isRecord(value.lockfile) ||
+    !Array.isArray(value.dependencies) ||
+    !Array.isArray(value.warnings)
   ) {
     return false;
   }
 
-  const file = value.file;
-
   return (
     typeof value.message === "string" &&
-    typeof file === "object" &&
-    file !== null &&
-    "name" in file &&
-    "sizeBytes" in file &&
-    typeof file.name === "string" &&
-    typeof file.sizeBytes === "number"
+    typeof value.file.name === "string" &&
+    typeof value.file.sizeBytes === "number" &&
+    (
+      value.lockfile.version === 2 ||
+      value.lockfile.version === 3
+    ) &&
+    typeof value.lockfile.dependencyCount ===
+      "number" &&
+    typeof value.lockfile.installationCount ===
+      "number" &&
+    value.dependencies.every(
+      isInstalledDependency,
+    ) &&
+    value.warnings.every(isParseWarning)
   );
 }
 
 export async function uploadPackageLock(
   fileName: string,
   fileContents: string,
-): Promise<UploadSuccessResponse> {
+): Promise<ScanSuccessResponse> {
   let response: Response;
 
   try {
     response = await fetch("/api/scan", {
       method: "POST",
+
       headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "X-File-Name": encodeURIComponent(fileName),
+        "Content-Type":
+          "text/plain; charset=utf-8",
+
+        "X-File-Name":
+          encodeURIComponent(fileName),
       },
+
       body: fileContents,
     });
   } catch {
@@ -64,18 +108,27 @@ export async function uploadPackageLock(
     );
   }
 
-  const responseBody: unknown = await response.json().catch(() => null);
+  const responseBody: unknown =
+    await response.json().catch(() => null);
 
   if (!response.ok) {
     if (isApiErrorResponse(responseBody)) {
-      throw new Error(responseBody.error.message);
+      throw new Error(
+        responseBody.error.message,
+      );
     }
 
-    throw new Error(`Upload failed with status ${response.status}.`);
+    throw new Error(
+      `Scan failed with status ${response.status}.`,
+    );
   }
 
-  if (!isUploadSuccessResponse(responseBody)) {
-    throw new Error("The backend returned an unexpected response.");
+  if (
+    !isScanSuccessResponse(responseBody)
+  ) {
+    throw new Error(
+      "The backend returned an unexpected response.",
+    );
   }
 
   return responseBody;

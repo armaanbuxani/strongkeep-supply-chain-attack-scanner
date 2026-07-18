@@ -1,7 +1,11 @@
 import { useRef, useState } from "react";
 import type { ChangeEvent, DragEvent } from "react";
 import { uploadPackageLock } from "../api/scanApi";
-import type { UploadSuccessResponse } from "../types/api";
+import type {
+  ScanSuccessResponse,
+} from "@supply-chain-scan/shared";
+
+import DependencyList from "./DependencyList";
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -42,7 +46,7 @@ export default function PackageLockUploader() {
   const [error, setError] = useState<string | null>(null);
 
   const [uploadResult, setUploadResult] =
-    useState<UploadSuccessResponse | null>(null);
+  useState<ScanSuccessResponse | null>(null);
 
   function selectFile(file: File) {
     const validationError = validateFile(file);
@@ -292,7 +296,11 @@ export default function PackageLockUploader() {
         ) : (
           "Upload package-lock.json"
         )}
-      </button>
+            </button>
+
+      {uploadResult && (
+        <DependencyList result={uploadResult} />
+      )}
     </section>
   );
 }

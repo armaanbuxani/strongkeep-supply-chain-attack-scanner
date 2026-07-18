@@ -1,6 +1,6 @@
 import express from "express";
 import { scanRouter } from "./routes/scanRoute.js";
-import type { ApiErrorResponse } from "./types/api.js";
+import type { ApiErrorResponse } from "@supply-chain-scan/shared";
 
 const app = express();
 const PORT = Number(process.env.PORT ?? 3008);

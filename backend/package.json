@@ -12,11 +12,12 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@supply-chain-scan/shared": "0.0.0",
     "express": "^4.19.2"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
-    "@types/node": "^20.11.30",
+    "@types/node": "^20.19.43",
     "tsx": "^4.7.1",
     "typescript": "^5.4.3",
     "vitest": "^4.0.0"

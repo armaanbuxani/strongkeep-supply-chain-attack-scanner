@@ -1,6 +1,19 @@
 import { Router, text } from "express";
-import type { NextFunction, Request, Response } from "express";
-import type { ApiErrorResponse, UploadSuccessResponse } from "../types/api.js";
+import type {
+  NextFunction,
+  Request,
+  Response,
+} from "express";
+
+import type {
+  ApiErrorResponse,
+  ScanSuccessResponse,
+} from "@supply-chain-scan/shared";
+
+import {
+  PackageLockParseError,
+  parsePackageLock,
+} from "../parsers/packageLockParser.js";
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -8,12 +21,14 @@ export const scanRouter = Router();
 
 scanRouter.post(
   "/scan",
+
   (req: Request, res: Response, next: NextFunction) => {
     if (!req.is("text/plain")) {
       const response: ApiErrorResponse = {
         error: {
           code: "UNSUPPORTED_MEDIA_TYPE",
-          message: "The uploaded file must be sent as plain text.",
+          message:
+            "The uploaded file must be sent as plain text.",
         },
       };
 
@@ -24,13 +39,16 @@ scanRouter.post(
     next();
   },
 
-  // The frontend reads the file and sends its raw text contents.
-  // This body parser is route-specific so other routes can use
-  // different body formats later.
   text({ limit: MAX_FILE_SIZE_BYTES }),
 
-  (req: Request, res: Response<UploadSuccessResponse | ApiErrorResponse>) => {
-    const encodedFileName = req.header("x-file-name");
+  (
+    req: Request,
+    res: Response<
+      ScanSuccessResponse | ApiErrorResponse
+    >,
+  ) => {
+    const encodedFileName =
+      req.header("x-file-name");
 
     if (!encodedFileName) {
       res.status(400).json({
@@ -45,18 +63,22 @@ scanRouter.post(
     let fileName: string;
 
     try {
-      fileName = decodeURIComponent(encodedFileName);
+      fileName =
+        decodeURIComponent(encodedFileName);
     } catch {
       res.status(400).json({
         error: {
           code: "INVALID_FILE_NAME",
-          message: "The uploaded file name is invalid.",
+          message:
+            "The uploaded file name is invalid.",
         },
       });
       return;
     }
 
-    if (!fileName.toLowerCase().endsWith(".json")) {
+    if (
+      !fileName.toLowerCase().endsWith(".json")
+    ) {
       res.status(400).json({
         error: {
           code: "INVALID_FILE_NAME",
@@ -66,7 +88,10 @@ scanRouter.post(
       return;
     }
 
-    if (typeof req.body !== "string" || req.body.trim().length === 0) {
+    if (
+      typeof req.body !== "string" ||
+      req.body.trim().length === 0
+    ) {
       res.status(400).json({
         error: {
           code: "EMPTY_FILE",
@@ -77,23 +102,54 @@ scanRouter.post(
     }
 
     try {
-      JSON.parse(req.body);
-    } catch {
-      res.status(400).json({
-        error: {
-          code: "INVALID_JSON",
-          message: "The uploaded file does not contain valid JSON.",
-        },
-      });
-      return;
-    }
+      const parsedLockfile =
+        parsePackageLock(req.body);
 
-    res.status(200).json({
-      message: "File uploaded successfully and contains valid JSON.",
-      file: {
-        name: fileName,
-        sizeBytes: Buffer.byteLength(req.body, "utf8"),
-      },
-    });
+      const dependencyCount =
+        parsedLockfile.dependencies.length;
+
+      res.status(200).json({
+        message: `Parsed ${dependencyCount} unique installed package version${
+          dependencyCount === 1 ? "" : "s"
+        }.`,
+
+        file: {
+          name: fileName,
+          sizeBytes: Buffer.byteLength(
+            req.body,
+            "utf8",
+          ),
+        },
+
+        lockfile: {
+          version:
+            parsedLockfile.lockfileVersion,
+
+          dependencyCount,
+
+          installationCount:
+            parsedLockfile.installationCount,
+        },
+
+        dependencies:
+          parsedLockfile.dependencies,
+
+        warnings: parsedLockfile.warnings,
+      });
+    } catch (error) {
+      if (
+        error instanceof PackageLockParseError
+      ) {
+        res.status(400).json({
+          error: {
+            code: error.code,
+            message: error.message,
+          },
+        });
+        return;
+      }
+
+      throw error;
+    }
   },
 );
