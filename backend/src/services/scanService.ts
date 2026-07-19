@@ -14,7 +14,8 @@ import {
 import type {
   OsvVulnerabilityRecord,
 } from "../clients/osvResponseParser.js";
-import { normalizeVulnerability } from "../vulnerabilities/normalizeVulnerability.js";
+import { groupVulnerabilityRecords } from "../vulnerabilities/groupVulnerabilityRecords.js";
+import { normalizeVulnerabilityGroup } from "../vulnerabilities/normalizeVulnerabilityGroup.js";
 
 export interface DependencyScanResult {
   completionStatus: ScanCompletionStatus;
@@ -92,52 +93,81 @@ export async function scanDependencies(
           uniqueVulnerabilityIds,
         );
 
-  const recordsById = new Map(
-    detailOutcome.records.map((record) => [
-      record.id,
-      record,
-    ]),
-  );
+  const {
+    groupByIdentifier,
+  } = groupVulnerabilityRecords(detailOutcome.records);
 
   const failedDetailIds = new Set(
     detailOutcome.failedVulnerabilityIds,
   );
 
-  const criticalVulnerabilityIds = new Set<string>();
+  const representedGroupKeys = new Set<string>();
+  const unavailableVulnerabilityIds = new Set<string>();
+  const criticalGroupKeys = new Set<string>();
 
   const matches: DependencyVulnerabilityMatch[] =
     affectedQueryResults.map(
-      ({ dependency, vulnerabilities }) => ({
-        dependency,
-        vulnerabilities: vulnerabilities.map(
-          (vulnerability): VulnerabilityDetail => {
-            const record = recordsById.get(
+      ({ dependency, vulnerabilities }) => {
+        const dependencyGroupKeys = new Set<string>();
+        const dependencyUnavailableIds = new Set<string>();
+        const details: VulnerabilityDetail[] = [];
+
+        for (const vulnerability of vulnerabilities) {
+          const group = groupByIdentifier.get(
+            vulnerability.id,
+          );
+
+          if (!group) {
+            failedDetailIds.add(vulnerability.id);
+            unavailableVulnerabilityIds.add(
               vulnerability.id,
             );
 
-            if (!record) {
-              failedDetailIds.add(vulnerability.id);
-
-              return {
-                status: "unavailable",
-                id: vulnerability.id,
-                modified: vulnerability.modified,
-              };
+            if (
+              dependencyUnavailableIds.has(
+                vulnerability.id,
+              )
+            ) {
+              continue;
             }
 
-            const detail = normalizeVulnerability(
-              record,
-              dependency,
+            dependencyUnavailableIds.add(
+              vulnerability.id,
             );
+            details.push({
+              status: "unavailable",
+              id: vulnerability.id,
+              modified: vulnerability.modified,
+            });
+            continue;
+          }
 
-            if (detail.severity.level === "critical") {
-              criticalVulnerabilityIds.add(detail.id);
-            }
+          failedDetailIds.delete(vulnerability.id);
 
-            return detail;
-          },
-        ),
-      }),
+          if (dependencyGroupKeys.has(group.key)) {
+            continue;
+          }
+
+          dependencyGroupKeys.add(group.key);
+          representedGroupKeys.add(group.key);
+
+          const detail = normalizeVulnerabilityGroup(
+            group,
+            dependency,
+          );
+
+          if (detail.severity.level === "critical") {
+            criticalGroupKeys.add(group.key);
+          }
+
+          details.push(detail);
+        }
+
+        return {
+          dependency,
+          vulnerabilities: details,
+        };
+      },
     );
 
   const dependenciesUnchecked =
@@ -180,9 +210,10 @@ export async function scanDependencies(
       dependenciesUnchecked,
       affectedPackages: matches.length,
       uniqueVulnerabilities:
-        uniqueVulnerabilityIds.length,
+        representedGroupKeys.size +
+        unavailableVulnerabilityIds.size,
       criticalVulnerabilities:
-        criticalVulnerabilityIds.size,
+        criticalGroupKeys.size,
       detailsUnavailable,
       findings: matches.reduce(
         (total, match) =>

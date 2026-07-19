@@ -49,6 +49,10 @@ export default function PackageLockUploader() {
     useState<ScanSuccessResponse | null>(null);
 
   function selectFile(file: File) {
+    if (isUploading) {
+      return;
+    }
+
     const validationError = validateFile(file);
 
     setUploadResult(null);
@@ -64,6 +68,10 @@ export default function PackageLockUploader() {
   }
 
   function handleFileInput(event: ChangeEvent<HTMLInputElement>) {
+    if (isUploading) {
+      return;
+    }
+
     const file = event.target.files?.[0];
 
     if (file) {
@@ -74,6 +82,10 @@ export default function PackageLockUploader() {
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setIsDragging(false);
+
+    if (isUploading) {
+      return;
+    }
 
     const file = event.dataTransfer.files[0];
 
@@ -87,13 +99,16 @@ export default function PackageLockUploader() {
       return;
     }
 
+    const fileToUpload = selectedFile;
+
     setIsUploading(true);
+    setIsDragging(false);
     setError(null);
     setUploadResult(null);
 
     try {
       // Explicitly read the file contents inside the browser.
-      const fileContents = await selectedFile.text();
+      const fileContents = await fileToUpload.text();
       const normalizedContents = fileContents.replace(/^\uFEFF/, "");
 
       if (normalizedContents.trim().length === 0) {
@@ -109,7 +124,7 @@ export default function PackageLockUploader() {
       }
 
       const result = await uploadPackageLock(
-        selectedFile.name,
+        fileToUpload.name,
         normalizedContents,
       );
 
@@ -136,7 +151,7 @@ export default function PackageLockUploader() {
   }
 
   return (
-    <section className="mx-auto w-full max-w-3xl rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-2xl shadow-black/20 sm:p-8">
+    <section className="mx-auto w-full max-w-5xl rounded-2xl border border-slate-800 bg-slate-900/70 p-6 shadow-2xl shadow-black/20 sm:p-8">
       <div className="mb-6">
         <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
           Dependency vulnerability scanner
@@ -154,16 +169,24 @@ export default function PackageLockUploader() {
       </div>
 
       <div
+        aria-disabled={isUploading}
         className={`rounded-xl border-2 border-dashed p-8 text-center transition-colors ${
-          isDragging
-            ? "border-cyan-400 bg-cyan-400/10"
-            : "border-slate-700 bg-slate-950/50 hover:border-slate-500"
+          isUploading
+            ? "cursor-not-allowed border-slate-800 bg-slate-950/40 opacity-60"
+            : isDragging
+              ? "border-cyan-400 bg-cyan-400/10"
+              : "border-slate-700 bg-slate-950/50 hover:border-slate-500"
         }`}
         onDragEnter={(event) => {
           event.preventDefault();
-          setIsDragging(true);
+
+          if (!isUploading) {
+            setIsDragging(true);
+          }
         }}
-        onDragOver={(event) => event.preventDefault()}
+        onDragOver={(event) => {
+          event.preventDefault();
+        }}
         onDragLeave={(event) => {
           if (
             !event.currentTarget.contains(
@@ -198,7 +221,13 @@ export default function PackageLockUploader() {
 
         <p className="mt-1 text-sm text-slate-500">or</p>
 
-        <label className="mt-4 inline-flex cursor-pointer items-center justify-center rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-white focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-cyan-400">
+        <label
+          className={`mt-4 inline-flex items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold transition focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-cyan-400 ${
+            isUploading
+              ? "cursor-not-allowed bg-slate-700 text-slate-400"
+              : "cursor-pointer bg-slate-100 text-slate-950 hover:bg-white"
+          }`}
+        >
           Choose file
 
           <input
@@ -206,6 +235,7 @@ export default function PackageLockUploader() {
             className="sr-only"
             type="file"
             accept=".json,application/json"
+            disabled={isUploading}
             onChange={handleFileInput}
           />
         </label>

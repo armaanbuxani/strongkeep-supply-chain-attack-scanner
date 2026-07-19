@@ -175,6 +175,153 @@ describe("scanDependencies", () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it("groups alias-equivalent advisory records into one finding", async () => {
+    let requestedDetailIds: string[] = [];
+
+    const client: VulnerabilityQueryClient = {
+      async queryDependencies() {
+        return {
+          results: [
+            {
+              dependency: axiosDependency,
+              vulnerabilities: [
+                {
+                  id: "GHSA-alias-example",
+                  modified: "2026-01-01T00:00:00Z",
+                },
+                {
+                  id: "CVE-2026-1234",
+                  modified: "2026-01-02T00:00:00Z",
+                },
+              ],
+            },
+          ],
+          failedDependencies: [],
+        };
+      },
+
+      async getVulnerabilityDetails(ids) {
+        requestedDetailIds = ids;
+
+        return {
+          records: [
+            {
+              id: "GHSA-alias-example",
+              modified: "2026-01-01T00:00:00Z",
+              summary: "GHSA description",
+              aliases: ["CVE-2026-1234"],
+              database_specific: {
+                severity: "HIGH",
+              },
+              references: [
+                {
+                  type: "ADVISORY",
+                  url: "https://example.com/advisory",
+                },
+              ],
+              affected: [
+                {
+                  package: {
+                    ecosystem: "npm",
+                    name: "axios",
+                  },
+                  ranges: [
+                    {
+                      type: "SEMVER",
+                      events: [
+                        { introduced: "0" },
+                        { fixed: "0.21.2" },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              id: "CVE-2026-1234",
+              modified: "2026-01-02T00:00:00Z",
+              summary: "CVE description",
+              aliases: ["GHSA-alias-example"],
+              database_specific: {
+                severity: "CRITICAL",
+              },
+              references: [
+                {
+                  type: "ADVISORY",
+                  url: "https://example.com/advisory",
+                },
+                {
+                  type: "REPORT",
+                  url: "https://example.com/report",
+                },
+              ],
+              affected: [
+                {
+                  package: {
+                    ecosystem: "npm",
+                    name: "axios",
+                  },
+                  ranges: [
+                    {
+                      type: "SEMVER",
+                      events: [
+                        { introduced: "0" },
+                        { fixed: "0.21.2" },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          failedVulnerabilityIds: [],
+        };
+      },
+    };
+
+    const result = await scanDependencies(
+      [axiosDependency],
+      client,
+    );
+
+    expect(new Set(requestedDetailIds)).toEqual(
+      new Set([
+        "GHSA-alias-example",
+        "CVE-2026-1234",
+      ]),
+    );
+    expect(result.summary).toEqual({
+      dependenciesScanned: 1,
+      dependenciesUnchecked: 0,
+      affectedPackages: 1,
+      uniqueVulnerabilities: 1,
+      criticalVulnerabilities: 1,
+      detailsUnavailable: 0,
+      findings: 1,
+    });
+    expect(result.matches[0]?.vulnerabilities).toEqual([
+      expect.objectContaining({
+        status: "available",
+        id: "CVE-2026-1234",
+        aliases: ["GHSA-alias-example"],
+        severity: expect.objectContaining({
+          level: "critical",
+        }),
+        references: [
+          {
+            type: "ADVISORY",
+            url: "https://example.com/advisory",
+          },
+          {
+            type: "REPORT",
+            url: "https://example.com/report",
+          },
+        ],
+        fixedVersions: ["0.21.2"],
+      }),
+    ]);
+  });
+
   it("preserves every installation path when mapping a vulnerability to a dependency", async () => {
     const client: VulnerabilityQueryClient = {
       async queryDependencies() {
