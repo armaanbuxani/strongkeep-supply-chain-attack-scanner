@@ -28,6 +28,15 @@ const lodashDependency: InstalledDependency = {
   paths: ["node_modules/lodash"],
 };
 
+const multiPathLodashDependency: InstalledDependency = {
+  name: "lodash",
+  version: "4.17.11",
+  paths: [
+    "node_modules/lodash",
+    "node_modules/example/node_modules/lodash",
+  ],
+};
+
 describe("scanDependencies", () => {
   it("fetches unique details once, maps them back to dependencies, and calculates counts", async () => {
     let requestedDetailIds: string[] = [];
@@ -164,6 +173,83 @@ describe("scanDependencies", () => {
       fixedVersions: ["4.17.12"],
     });
     expect(result.warnings).toEqual([]);
+  });
+
+  it("preserves every installation path when mapping a vulnerability to a dependency", async () => {
+    const client: VulnerabilityQueryClient = {
+      async queryDependencies() {
+        return {
+          results: [
+            {
+              dependency: multiPathLodashDependency,
+              vulnerabilities: [
+                {
+                  id: "GHSA-lodash-paths",
+                  modified: "2026-01-01T00:00:00Z",
+                },
+              ],
+            },
+          ],
+          failedDependencies: [],
+        };
+      },
+
+      async getVulnerabilityDetails() {
+        return {
+          records: [
+            {
+              id: "GHSA-lodash-paths",
+              modified: "2026-01-01T00:00:00Z",
+              summary: "Lodash vulnerability",
+              affected: [
+                {
+                  package: {
+                    ecosystem: "npm",
+                    name: "lodash",
+                  },
+                  ranges: [
+                    {
+                      type: "SEMVER",
+                      events: [
+                        { introduced: "0" },
+                        { fixed: "4.17.12" },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          failedVulnerabilityIds: [],
+        };
+      },
+    };
+
+    const result = await scanDependencies(
+      [multiPathLodashDependency],
+      client,
+    );
+
+    expect(result.matches).toHaveLength(1);
+
+    expect(result.matches[0]?.dependency).toEqual(
+      multiPathLodashDependency,
+    );
+
+    expect(result.matches[0]?.dependency.paths).toEqual([
+      "node_modules/lodash",
+      "node_modules/example/node_modules/lodash",
+    ]);
+
+    expect(
+      result.matches[0]?.vulnerabilities,
+    ).toEqual([
+      expect.objectContaining({
+        status: "available",
+        id: "GHSA-lodash-paths",
+        fixedVersions: ["4.17.12"],
+      }),
+    ]);
   });
 
   it("returns partial results without treating unchecked dependencies as safe", async () => {

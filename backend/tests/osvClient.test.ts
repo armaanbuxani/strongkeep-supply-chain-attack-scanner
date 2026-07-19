@@ -28,6 +28,14 @@ const lodashDependency: InstalledDependency = {
   paths: ["node_modules/lodash"],
 };
 
+const newerAxiosDependency: InstalledDependency = {
+  name: "axios",
+  version: "1.6.2",
+  paths: [
+    "node_modules/example/node_modules/axios",
+  ],
+};
+
 function jsonResponse(
   body: unknown,
   status = 200,
@@ -105,6 +113,75 @@ describe("OsvClient", () => {
             name: "lodash",
           },
           version: "4.17.11",
+        },
+      ],
+    });
+  });
+
+  it("keeps different installed versions of the same package mapped to their own query results", async () => {
+    const fetchMock = vi.fn<FetchFunction>(async () =>
+      jsonResponse({
+        results: [
+          {
+            vulns: [
+              {
+                id: "GHSA-old-axios",
+                modified: "2026-01-01T00:00:00Z",
+              },
+            ],
+          },
+          {},
+        ],
+      }),
+    );
+
+    const client = new OsvClient({
+      fetchImplementation:
+        fetchMock as unknown as typeof fetch,
+      retryDelaysMs: [],
+    });
+
+    const outcome = await client.queryDependencies([
+      axiosDependency,
+      newerAxiosDependency,
+    ]);
+
+    expect(outcome.failedDependencies).toEqual([]);
+    expect(outcome.results).toEqual([
+      {
+        dependency: axiosDependency,
+        vulnerabilities: [
+          {
+            id: "GHSA-old-axios",
+            modified: "2026-01-01T00:00:00Z",
+          },
+        ],
+      },
+      {
+        dependency: newerAxiosDependency,
+        vulnerabilities: [],
+      },
+    ]);
+
+    const requestBody = JSON.parse(
+      String(fetchMock.mock.calls[0]?.[1]?.body),
+    );
+
+    expect(requestBody).toEqual({
+      queries: [
+        {
+          package: {
+            ecosystem: "npm",
+            name: "axios",
+          },
+          version: "0.21.1",
+        },
+        {
+          package: {
+            ecosystem: "npm",
+            name: "axios",
+          },
+          version: "1.6.2",
         },
       ],
     });
