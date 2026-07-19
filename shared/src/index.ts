@@ -58,6 +58,11 @@ export interface VulnerabilityLink {
   url: string;
 }
 
+export interface VulnerabilitySourceFix {
+  advisoryId: string;
+  fixedVersions: string[];
+}
+
 export interface AvailableVulnerabilityDetail {
   status: "available";
   id: string;
@@ -66,7 +71,8 @@ export interface AvailableVulnerabilityDetail {
   aliases: string[];
   severity: VulnerabilitySeverity;
   references: VulnerabilityLink[];
-  fixedVersions: string[];
+  recommendedFixedVersion: string | null;
+  sourceFixes: VulnerabilitySourceFix[];
 }
 
 export interface UnavailableVulnerabilityDetail {

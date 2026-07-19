@@ -163,14 +163,26 @@ describe("scanDependencies", () => {
     ).toMatchObject({
       status: "available",
       id: "GHSA-shared",
-      fixedVersions: ["0.21.2"],
+      recommendedFixedVersion: "0.21.2",
+      sourceFixes: [
+        {
+          advisoryId: "GHSA-shared",
+          fixedVersions: ["0.21.2"],
+        },
+      ],
     });
     expect(
       result.matches[1]?.vulnerabilities[0],
     ).toMatchObject({
       status: "available",
       id: "GHSA-shared",
-      fixedVersions: ["4.17.12"],
+      recommendedFixedVersion: "4.17.12",
+      sourceFixes: [
+        {
+          advisoryId: "GHSA-shared",
+          fixedVersions: ["4.17.12"],
+        },
+      ],
     });
     expect(result.warnings).toEqual([]);
   });
@@ -317,7 +329,17 @@ describe("scanDependencies", () => {
             url: "https://example.com/report",
           },
         ],
-        fixedVersions: ["0.21.2"],
+        recommendedFixedVersion: "0.21.2",
+        sourceFixes: [
+          {
+            advisoryId: "CVE-2026-1234",
+            fixedVersions: ["0.21.2"],
+          },
+          {
+            advisoryId: "GHSA-alias-example",
+            fixedVersions: ["0.21.2"],
+          },
+        ],
       }),
     ]);
   });
@@ -394,7 +416,13 @@ describe("scanDependencies", () => {
       expect.objectContaining({
         status: "available",
         id: "GHSA-lodash-paths",
-        fixedVersions: ["4.17.12"],
+        recommendedFixedVersion: "4.17.12",
+        sourceFixes: [
+          {
+            advisoryId: "GHSA-lodash-paths",
+            fixedVersions: ["4.17.12"],
+          },
+        ],
       }),
     ]);
   });

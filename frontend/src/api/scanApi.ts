@@ -8,6 +8,7 @@ import type {
   VulnerabilityDetail,
   VulnerabilityLink,
   VulnerabilitySeverity,
+  VulnerabilitySourceFix,
 } from "@supply-chain-scan/shared";
 
 function isRecord(
@@ -79,6 +80,19 @@ function isVulnerabilityLink(
   );
 }
 
+function isVulnerabilitySourceFix(
+  value: unknown,
+): value is VulnerabilitySourceFix {
+  return (
+    isRecord(value) &&
+    typeof value.advisoryId === "string" &&
+    Array.isArray(value.fixedVersions) &&
+    value.fixedVersions.every(
+      (version) => typeof version === "string",
+    )
+  );
+}
+
 function isVulnerabilityDetail(
   value: unknown,
 ): value is VulnerabilityDetail {
@@ -108,9 +122,12 @@ function isVulnerabilityDetail(
     isVulnerabilitySeverity(value.severity) &&
     Array.isArray(value.references) &&
     value.references.every(isVulnerabilityLink) &&
-    Array.isArray(value.fixedVersions) &&
-    value.fixedVersions.every(
-      (version) => typeof version === "string",
+    (value.recommendedFixedVersion === null ||
+      typeof value.recommendedFixedVersion ===
+        "string") &&
+    Array.isArray(value.sourceFixes) &&
+    value.sourceFixes.every(
+      isVulnerabilitySourceFix,
     )
   );
 }
