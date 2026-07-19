@@ -4,12 +4,17 @@ import type {
   OsvScanWarning,
   ScanCompletionStatus,
   ScanSummary,
+  VulnerabilityDetail,
 } from "@supply-chain-scan/shared";
 
 import {
   osvClient,
   type VulnerabilityQueryClient,
 } from "../clients/osvClient.js";
+import type {
+  OsvVulnerabilityRecord,
+} from "../clients/osvResponseParser.js";
+import { normalizeVulnerability } from "../vulnerabilities/normalizeVulnerability.js";
 
 export interface DependencyScanResult {
   completionStatus: ScanCompletionStatus;
@@ -27,6 +32,18 @@ export class VulnerabilityScanUnavailableError extends Error {
   }
 }
 
+function createEmptySummary(): ScanSummary {
+  return {
+    dependenciesScanned: 0,
+    dependenciesUnchecked: 0,
+    affectedPackages: 0,
+    uniqueVulnerabilities: 0,
+    criticalVulnerabilities: 0,
+    detailsUnavailable: 0,
+    findings: 0,
+  };
+}
+
 export async function scanDependencies(
   dependencies: InstalledDependency[],
   client: VulnerabilityQueryClient = osvClient,
@@ -34,85 +51,144 @@ export async function scanDependencies(
   if (dependencies.length === 0) {
     return {
       completionStatus: "complete",
-      summary: {
-        dependenciesScanned: 0,
-        dependenciesUnchecked: 0,
-        affectedPackages: 0,
-        uniqueVulnerabilities: 0,
-        findings: 0,
-      },
+      summary: createEmptySummary(),
       matches: [],
       warnings: [],
     };
   }
 
-  const outcome =
+  const queryOutcome =
     await client.queryDependencies(dependencies);
 
   if (
-    outcome.results.length === 0 &&
-    outcome.failedDependencies.length ===
+    queryOutcome.results.length === 0 &&
+    queryOutcome.failedDependencies.length ===
       dependencies.length
   ) {
     throw new VulnerabilityScanUnavailableError();
   }
 
+  const affectedQueryResults =
+    queryOutcome.results.filter(
+      ({ vulnerabilities }) =>
+        vulnerabilities.length > 0,
+    );
+
+  const uniqueVulnerabilityIds = Array.from(
+    new Set(
+      affectedQueryResults.flatMap(({ vulnerabilities }) =>
+        vulnerabilities.map(({ id }) => id),
+      ),
+    ),
+  );
+
+  const detailOutcome =
+    uniqueVulnerabilityIds.length === 0
+      ? {
+          records: [] as OsvVulnerabilityRecord[],
+          failedVulnerabilityIds: [] as string[],
+        }
+      : await client.getVulnerabilityDetails(
+          uniqueVulnerabilityIds,
+        );
+
+  const recordsById = new Map(
+    detailOutcome.records.map((record) => [
+      record.id,
+      record,
+    ]),
+  );
+
+  const failedDetailIds = new Set(
+    detailOutcome.failedVulnerabilityIds,
+  );
+
+  const criticalVulnerabilityIds = new Set<string>();
+
   const matches: DependencyVulnerabilityMatch[] =
-    outcome.results
-      .filter(
-        ({ vulnerabilities }) =>
-          vulnerabilities.length > 0,
-      )
-      .map(({ dependency, vulnerabilities }) => ({
+    affectedQueryResults.map(
+      ({ dependency, vulnerabilities }) => ({
         dependency,
-        vulnerabilities,
-      }));
+        vulnerabilities: vulnerabilities.map(
+          (vulnerability): VulnerabilityDetail => {
+            const record = recordsById.get(
+              vulnerability.id,
+            );
 
-  const uniqueVulnerabilityIds = new Set<string>();
-  let findings = 0;
+            if (!record) {
+              failedDetailIds.add(vulnerability.id);
 
-  for (const match of matches) {
-    findings += match.vulnerabilities.length;
+              return {
+                status: "unavailable",
+                id: vulnerability.id,
+                modified: vulnerability.modified,
+              };
+            }
 
-    for (const vulnerability of match.vulnerabilities) {
-      uniqueVulnerabilityIds.add(vulnerability.id);
-    }
-  }
+            const detail = normalizeVulnerability(
+              record,
+              dependency,
+            );
+
+            if (detail.severity.level === "critical") {
+              criticalVulnerabilityIds.add(detail.id);
+            }
+
+            return detail;
+          },
+        ),
+      }),
+    );
 
   const dependenciesUnchecked =
-    outcome.failedDependencies.length;
+    queryOutcome.failedDependencies.length;
+  const detailsUnavailable = failedDetailIds.size;
 
   const completionStatus: ScanCompletionStatus =
-    dependenciesUnchecked > 0
+    dependenciesUnchecked > 0 ||
+    detailsUnavailable > 0
       ? "partial"
       : "complete";
 
-  const warnings: OsvScanWarning[] =
-    dependenciesUnchecked > 0
-      ? [
-          {
-            code: "OSV_BATCH_FAILED",
-            dependencyCount:
-              dependenciesUnchecked,
-            message: `OSV could not check ${dependenciesUnchecked} dependenc${
-              dependenciesUnchecked === 1
-                ? "y"
-                : "ies"
-            }. The results may be incomplete.`,
-          },
-        ]
-      : [];
+  const warnings: OsvScanWarning[] = [];
+
+  if (dependenciesUnchecked > 0) {
+    warnings.push({
+      code: "OSV_BATCH_FAILED",
+      dependencyCount: dependenciesUnchecked,
+      message: `OSV could not check ${dependenciesUnchecked} dependenc${
+        dependenciesUnchecked === 1 ? "y" : "ies"
+      }. The results may be incomplete.`,
+    });
+  }
+
+  if (detailsUnavailable > 0) {
+    warnings.push({
+      code: "OSV_DETAIL_FETCH_FAILED",
+      vulnerabilityCount: detailsUnavailable,
+      message: `Details could not be retrieved for ${detailsUnavailable} vulnerabilit${
+        detailsUnavailable === 1 ? "y" : "ies"
+      }. Matching advisory IDs are still shown.`,
+    });
+  }
 
   return {
     completionStatus,
     summary: {
       dependenciesScanned:
-        outcome.results.length,
+        queryOutcome.results.length,
       dependenciesUnchecked,
       affectedPackages: matches.length,
       uniqueVulnerabilities:
-        uniqueVulnerabilityIds.size,
-      findings,
+        uniqueVulnerabilityIds.length,
+      criticalVulnerabilities:
+        criticalVulnerabilityIds.size,
+      detailsUnavailable,
+      findings: matches.reduce(
+        (total, match) =>
+          total + match.vulnerabilities.length,
+        0,
+      ),
     },
     matches,
     warnings,

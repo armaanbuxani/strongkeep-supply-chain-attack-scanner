@@ -293,4 +293,79 @@ describe("OsvClient", () => {
       axiosDependency,
     ]);
   });
+  it("fetches each unique vulnerability detail once", async () => {
+    const fetchMock = vi.fn<FetchFunction>(async (input) => {
+      expect(String(input)).toBe(
+        "https://api.osv.dev/v1/vulns/GHSA-Detail-Test",
+      );
+
+      return jsonResponse({
+        id: "GHSA-Detail-Test",
+        modified: "2026-01-01T00:00:00Z",
+        summary: "Test vulnerability",
+      });
+    });
+
+    const client = new OsvClient({
+      fetchImplementation:
+        fetchMock as unknown as typeof fetch,
+      retryDelaysMs: [],
+    });
+
+    const outcome =
+      await client.getVulnerabilityDetails([
+        "GHSA-Detail-Test",
+        "GHSA-Detail-Test",
+      ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(outcome.failedVulnerabilityIds).toEqual([]);
+    expect(outcome.records).toEqual([
+      {
+        id: "GHSA-Detail-Test",
+        modified: "2026-01-01T00:00:00Z",
+        summary: "Test vulnerability",
+      },
+    ]);
+  });
+
+  it("preserves successful details when another detail request fails", async () => {
+    const fetchMock = vi.fn<FetchFunction>(async (input) => {
+      const url = String(input);
+
+      if (url.endsWith("GHSA-success")) {
+        return jsonResponse({
+          id: "GHSA-success",
+          modified: "2026-01-01T00:00:00Z",
+        });
+      }
+
+      return jsonResponse({}, 404);
+    });
+
+    const client = new OsvClient({
+      fetchImplementation:
+        fetchMock as unknown as typeof fetch,
+      retryDelaysMs: [0, 0],
+      sleepImplementation: async () => undefined,
+    });
+
+    const outcome =
+      await client.getVulnerabilityDetails([
+        "GHSA-success",
+        "GHSA-missing",
+      ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(outcome.records).toEqual([
+      {
+        id: "GHSA-success",
+        modified: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    expect(outcome.failedVulnerabilityIds).toEqual([
+      "GHSA-missing",
+    ]);
+  });
+
 });

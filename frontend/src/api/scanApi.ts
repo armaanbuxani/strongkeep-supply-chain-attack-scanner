@@ -4,7 +4,10 @@ import type {
   InstalledDependency,
   ScanSuccessResponse,
   ScanWarning,
-  VulnerabilityMatch,
+  SeverityLevel,
+  VulnerabilityDetail,
+  VulnerabilityLink,
+  VulnerabilitySeverity,
 } from "@supply-chain-scan/shared";
 
 function isRecord(
@@ -41,13 +44,74 @@ function isInstalledDependency(
   );
 }
 
-function isVulnerabilityMatch(
+function isSeverityLevel(
   value: unknown,
-): value is VulnerabilityMatch {
+): value is SeverityLevel {
+  return (
+    value === "critical" ||
+    value === "high" ||
+    value === "medium" ||
+    value === "low" ||
+    value === "unknown"
+  );
+}
+
+function isVulnerabilitySeverity(
+  value: unknown,
+): value is VulnerabilitySeverity {
   return (
     isRecord(value) &&
-    typeof value.id === "string" &&
-    typeof value.modified === "string"
+    isSeverityLevel(value.level) &&
+    (value.source === null ||
+      typeof value.source === "string") &&
+    (value.score === null ||
+      typeof value.score === "string")
+  );
+}
+
+function isVulnerabilityLink(
+  value: unknown,
+): value is VulnerabilityLink {
+  return (
+    isRecord(value) &&
+    typeof value.type === "string" &&
+    typeof value.url === "string"
+  );
+}
+
+function isVulnerabilityDetail(
+  value: unknown,
+): value is VulnerabilityDetail {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    typeof value.modified !== "string"
+  ) {
+    return false;
+  }
+
+  if (value.status === "unavailable") {
+    return true;
+  }
+
+  if (value.status !== "available") {
+    return false;
+  }
+
+  return (
+    (value.summary === null ||
+      typeof value.summary === "string") &&
+    Array.isArray(value.aliases) &&
+    value.aliases.every(
+      (alias) => typeof alias === "string",
+    ) &&
+    isVulnerabilitySeverity(value.severity) &&
+    Array.isArray(value.references) &&
+    value.references.every(isVulnerabilityLink) &&
+    Array.isArray(value.fixedVersions) &&
+    value.fixedVersions.every(
+      (version) => typeof version === "string",
+    )
   );
 }
 
@@ -59,7 +123,7 @@ function isDependencyVulnerabilityMatch(
     isInstalledDependency(value.dependency) &&
     Array.isArray(value.vulnerabilities) &&
     value.vulnerabilities.every(
-      isVulnerabilityMatch,
+      isVulnerabilityDetail,
     )
   );
 }
@@ -77,6 +141,12 @@ function isScanWarning(
 
   if (value.code === "OSV_BATCH_FAILED") {
     return typeof value.dependencyCount === "number";
+  }
+
+  if (value.code === "OSV_DETAIL_FETCH_FAILED") {
+    return (
+      typeof value.vulnerabilityCount === "number"
+    );
   }
 
   return typeof value.path === "string";
@@ -118,6 +188,10 @@ function isScanSuccessResponse(
       "number" &&
     typeof summary.affectedPackages === "number" &&
     typeof summary.uniqueVulnerabilities ===
+      "number" &&
+    typeof summary.criticalVulnerabilities ===
+      "number" &&
+    typeof summary.detailsUnavailable ===
       "number" &&
     typeof summary.findings === "number" &&
     value.dependencies.every(

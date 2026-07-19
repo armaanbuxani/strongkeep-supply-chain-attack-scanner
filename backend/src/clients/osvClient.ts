@@ -3,8 +3,23 @@ import type {
   VulnerabilityMatch,
 } from "@supply-chain-scan/shared";
 
+import {
+  OsvResponseError,
+  parseBatchResponse,
+  parseVulnerabilityRecord,
+  type OsvBatchResponse,
+  type OsvVulnerabilityRecord,
+} from "./osvResponseParser.js";
+
+export type {
+  OsvAffectedPackage,
+  OsvSeverity,
+  OsvVulnerabilityRecord,
+} from "./osvResponseParser.js";
+
 const DEFAULT_BASE_URL = "https://api.osv.dev";
 const DEFAULT_BATCH_SIZE = 100;
+const DEFAULT_DETAIL_CONCURRENCY = 5;
 const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_RETRY_DELAYS_MS = [250, 750];
 const MAX_PAGINATION_REQUESTS = 25;
@@ -34,15 +49,6 @@ interface OsvBatchRequest {
   queries: OsvBatchQuery[];
 }
 
-interface OsvBatchResult {
-  vulns?: VulnerabilityMatch[];
-  next_page_token?: string;
-}
-
-interface OsvBatchResponse {
-  results: OsvBatchResult[];
-}
-
 interface PendingQuery {
   originalIndex: number;
   query: OsvBatchQuery;
@@ -58,15 +64,25 @@ export interface OsvQueryOutcome {
   failedDependencies: InstalledDependency[];
 }
 
+export interface OsvDetailOutcome {
+  records: OsvVulnerabilityRecord[];
+  failedVulnerabilityIds: string[];
+}
+
 export interface VulnerabilityQueryClient {
   queryDependencies(
     dependencies: InstalledDependency[],
   ): Promise<OsvQueryOutcome>;
+
+  getVulnerabilityDetails(
+    vulnerabilityIds: string[],
+  ): Promise<OsvDetailOutcome>;
 }
 
 export interface OsvClientOptions {
   baseUrl?: string;
   batchSize?: number;
+  detailConcurrency?: number;
   timeoutMs?: number;
   retryDelaysMs?: number[];
   fetchImplementation?: FetchImplementation;
@@ -81,13 +97,6 @@ export class OsvClientError extends Error {
   }
 }
 
-export class OsvResponseError extends OsvClientError {
-  constructor(message: string) {
-    super(message);
-    this.name = "OsvResponseError";
-  }
-}
-
 class OsvHttpError extends OsvClientError {
   constructor(
     public readonly status: number,
@@ -98,103 +107,19 @@ class OsvHttpError extends OsvClientError {
   }
 }
 
-function isRecord(
-  value: unknown,
-): value is Record<string, unknown> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
-}
-
-function isVulnerabilityMatch(
-  value: unknown,
-): value is VulnerabilityMatch {
-  return (
-    isRecord(value) &&
-    typeof value.id === "string" &&
-    typeof value.modified === "string"
-  );
-}
-
-function parseBatchResponse(
-  value: unknown,
-  expectedResultCount: number,
-): OsvBatchResponse {
-  if (
-    !isRecord(value) ||
-    !Array.isArray(value.results)
-  ) {
-    throw new OsvResponseError(
-      "OSV returned a response without a results array.",
-    );
-  }
-
-  if (value.results.length !== expectedResultCount) {
-    throw new OsvResponseError(
-      "OSV returned a different number of results than queries.",
-    );
-  }
-
-  const results = value.results.map(
-    (result, index): OsvBatchResult => {
-      if (!isRecord(result)) {
-        throw new OsvResponseError(
-          `OSV result ${index} is not an object.`,
-        );
-      }
-
-      const vulns = result.vulns;
-      const nextPageToken = result.next_page_token;
-
-      if (
-        vulns !== undefined &&
-        (!Array.isArray(vulns) ||
-          !vulns.every(isVulnerabilityMatch))
-      ) {
-        throw new OsvResponseError(
-          `OSV result ${index} contains invalid vulnerability references.`,
-        );
-      }
-
-      if (
-        nextPageToken !== undefined &&
-        typeof nextPageToken !== "string"
-      ) {
-        throw new OsvResponseError(
-          `OSV result ${index} contains an invalid page token.`,
-        );
-      }
-
-      return {
-        ...(vulns === undefined ? {} : { vulns }),
-        ...(nextPageToken === undefined
-          ? {}
-          : { next_page_token: nextPageToken }),
-      };
-    },
-  );
-
-  return { results };
-}
-
-function chunkDependencies(
-  dependencies: InstalledDependency[],
-  batchSize: number,
-): InstalledDependency[][] {
-  const chunks: InstalledDependency[][] = [];
+function chunkItems<T>(
+  items: T[],
+  chunkSize: number,
+): T[][] {
+  const chunks: T[][] = [];
 
   for (
     let startIndex = 0;
-    startIndex < dependencies.length;
-    startIndex += batchSize
+    startIndex < items.length;
+    startIndex += chunkSize
   ) {
     chunks.push(
-      dependencies.slice(
-        startIndex,
-        startIndex + batchSize,
-      ),
+      items.slice(startIndex, startIndex + chunkSize),
     );
   }
 
@@ -212,6 +137,7 @@ export class OsvClient
 {
   private readonly baseUrl: string;
   private readonly batchSize: number;
+  private readonly detailConcurrency: number;
   private readonly timeoutMs: number;
   private readonly retryDelaysMs: number[];
   private readonly fetchImplementation: FetchImplementation;
@@ -225,6 +151,10 @@ export class OsvClient
 
     this.batchSize =
       options.batchSize ?? DEFAULT_BATCH_SIZE;
+
+    this.detailConcurrency =
+      options.detailConcurrency ??
+      DEFAULT_DETAIL_CONCURRENCY;
 
     this.timeoutMs =
       options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -250,6 +180,15 @@ export class OsvClient
       );
     }
 
+    if (
+      !Number.isInteger(this.detailConcurrency) ||
+      this.detailConcurrency <= 0
+    ) {
+      throw new Error(
+        "OSV detailConcurrency must be a positive integer.",
+      );
+    }
+
     if (this.timeoutMs <= 0) {
       throw new Error(
         "OSV timeoutMs must be greater than zero.",
@@ -263,7 +202,7 @@ export class OsvClient
     const results: OsvDependencyQueryResult[] = [];
     const failedDependencies: InstalledDependency[] = [];
 
-    const chunks = chunkDependencies(
+    const chunks = chunkItems(
       dependencies,
       this.batchSize,
     );
@@ -286,6 +225,57 @@ export class OsvClient
     return {
       results,
       failedDependencies,
+    };
+  }
+
+  async getVulnerabilityDetails(
+    vulnerabilityIds: string[],
+  ): Promise<OsvDetailOutcome> {
+    const uniqueIds = Array.from(
+      new Set(vulnerabilityIds),
+    );
+
+    const records: OsvVulnerabilityRecord[] = [];
+    const failedVulnerabilityIds: string[] = [];
+
+    for (const chunk of chunkItems(
+      uniqueIds,
+      this.detailConcurrency,
+    )) {
+      const chunkResults = await Promise.all(
+        chunk.map(async (id) => {
+          try {
+            return {
+              status: "success" as const,
+              record:
+                await this.getVulnerabilityDetail(id),
+            };
+          } catch (error) {
+            console.warn(
+              `OSV detail request failed for ${id}.`,
+              error,
+            );
+
+            return {
+              status: "failure" as const,
+              id,
+            };
+          }
+        }),
+      );
+
+      for (const result of chunkResults) {
+        if (result.status === "success") {
+          records.push(result.record);
+        } else {
+          failedVulnerabilityIds.push(result.id);
+        }
+      }
+    }
+
+    return {
+      records,
+      failedVulnerabilityIds,
     };
   }
 
@@ -394,6 +384,44 @@ export class OsvClient
       queries,
     };
 
+    const responseBody = await this.requestJsonWithRetry(
+      `${this.baseUrl}/v1/querybatch`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(requestBody),
+      },
+    );
+
+    return parseBatchResponse(
+      responseBody,
+      queries.length,
+    );
+  }
+
+  private async getVulnerabilityDetail(
+    id: string,
+  ): Promise<OsvVulnerabilityRecord> {
+    const responseBody = await this.requestJsonWithRetry(
+      `${this.baseUrl}/v1/vulns/${encodeURIComponent(id)}`,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+        },
+      },
+    );
+
+    return parseVulnerabilityRecord(responseBody, id);
+  }
+
+  private async requestJsonWithRetry(
+    url: string,
+    options: RequestInit,
+  ): Promise<unknown> {
     for (
       let attempt = 0;
       attempt <= this.retryDelaysMs.length;
@@ -401,15 +429,8 @@ export class OsvClient
     ) {
       try {
         const response = await this.fetchWithTimeout(
-          `${this.baseUrl}/v1/querybatch`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "application/json",
-            },
-            body: JSON.stringify(requestBody),
-          },
+          url,
+          options,
         );
 
         if (!response.ok) {
@@ -419,13 +440,13 @@ export class OsvClient
           );
         }
 
-        const responseBody: unknown =
-          await response.json();
-
-        return parseBatchResponse(
-          responseBody,
-          queries.length,
-        );
+        try {
+          return (await response.json()) as unknown;
+        } catch {
+          throw new OsvResponseError(
+            "OSV returned invalid JSON.",
+          );
+        }
       } catch (error) {
         if (error instanceof OsvResponseError) {
           throw error;

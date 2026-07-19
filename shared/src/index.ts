@@ -17,11 +17,21 @@ export interface ParseWarning {
   path: string;
 }
 
-export interface OsvScanWarning {
+export interface OsvBatchWarning {
   code: "OSV_BATCH_FAILED";
   message: string;
   dependencyCount: number;
 }
+
+export interface OsvDetailWarning {
+  code: "OSV_DETAIL_FETCH_FAILED";
+  message: string;
+  vulnerabilityCount: number;
+}
+
+export type OsvScanWarning =
+  | OsvBatchWarning
+  | OsvDetailWarning;
 
 export type ScanWarning = ParseWarning | OsvScanWarning;
 
@@ -30,9 +40,48 @@ export interface VulnerabilityMatch {
   modified: string;
 }
 
+export type SeverityLevel =
+  | "critical"
+  | "high"
+  | "medium"
+  | "low"
+  | "unknown";
+
+export interface VulnerabilitySeverity {
+  level: SeverityLevel;
+  source: string | null;
+  score: string | null;
+}
+
+export interface VulnerabilityLink {
+  type: string;
+  url: string;
+}
+
+export interface AvailableVulnerabilityDetail {
+  status: "available";
+  id: string;
+  modified: string;
+  summary: string | null;
+  aliases: string[];
+  severity: VulnerabilitySeverity;
+  references: VulnerabilityLink[];
+  fixedVersions: string[];
+}
+
+export interface UnavailableVulnerabilityDetail {
+  status: "unavailable";
+  id: string;
+  modified: string;
+}
+
+export type VulnerabilityDetail =
+  | AvailableVulnerabilityDetail
+  | UnavailableVulnerabilityDetail;
+
 export interface DependencyVulnerabilityMatch {
   dependency: InstalledDependency;
-  vulnerabilities: VulnerabilityMatch[];
+  vulnerabilities: VulnerabilityDetail[];
 }
 
 export type ScanCompletionStatus = "complete" | "partial";
@@ -42,6 +91,8 @@ export interface ScanSummary {
   dependenciesUnchecked: number;
   affectedPackages: number;
   uniqueVulnerabilities: number;
+  criticalVulnerabilities: number;
+  detailsUnavailable: number;
   findings: number;
 }
 

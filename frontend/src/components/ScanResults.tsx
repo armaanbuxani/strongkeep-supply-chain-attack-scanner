@@ -2,6 +2,7 @@ import type {
   ParseWarning,
   ScanSuccessResponse,
   ScanWarning,
+  SeverityLevel,
 } from "@supply-chain-scan/shared";
 
 import DependencyList from "./DependencyList";
@@ -24,6 +25,23 @@ function pluralize(
   return count === 1 ? singular : plural;
 }
 
+function severityClasses(
+  level: SeverityLevel,
+): string {
+  switch (level) {
+    case "critical":
+      return "border-red-400/40 bg-red-500/15 text-red-200";
+    case "high":
+      return "border-orange-400/40 bg-orange-500/15 text-orange-200";
+    case "medium":
+      return "border-amber-400/40 bg-amber-500/15 text-amber-100";
+    case "low":
+      return "border-blue-400/40 bg-blue-500/15 text-blue-200";
+    default:
+      return "border-slate-600 bg-slate-800 text-slate-300";
+  }
+}
+
 export default function ScanResults({
   result,
 }: ScanResultsProps) {
@@ -39,10 +57,19 @@ export default function ScanResults({
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
           <p className="text-xs uppercase tracking-wider text-slate-500">
-            Dependencies checked
+            Package findings
           </p>
           <p className="mt-2 text-2xl font-semibold text-white">
-            {summary.dependenciesScanned}
+            {summary.findings}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4">
+          <p className="text-xs uppercase tracking-wider text-red-200/70">
+            Critical advisories
+          </p>
+          <p className="mt-2 text-2xl font-semibold text-red-100">
+            {summary.criticalVulnerabilities}
           </p>
         </div>
 
@@ -57,19 +84,10 @@ export default function ScanResults({
 
         <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
           <p className="text-xs uppercase tracking-wider text-slate-500">
-            Unique advisories
+            Dependencies checked
           </p>
           <p className="mt-2 text-2xl font-semibold text-white">
-            {summary.uniqueVulnerabilities}
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-          <p className="text-xs uppercase tracking-wider text-slate-500">
-            Package findings
-          </p>
-          <p className="mt-2 text-2xl font-semibold text-white">
-            {summary.findings}
+            {summary.dependenciesScanned}
           </p>
         </div>
       </div>
@@ -82,15 +100,36 @@ export default function ScanResults({
           <p className="font-semibold">
             Partial vulnerability scan
           </p>
-          <p className="mt-1 text-amber-200/80">
-            {summary.dependenciesUnchecked}{" "}
-            {pluralize(
-              summary.dependenciesUnchecked,
-              "dependency",
-              "dependencies",
-            )}{" "}
-            could not be checked. Do not treat this result as a clean scan.
-          </p>
+
+          <div className="mt-1 space-y-1 text-amber-200/80">
+            {summary.dependenciesUnchecked > 0 && (
+              <p>
+                {summary.dependenciesUnchecked}{" "}
+                {pluralize(
+                  summary.dependenciesUnchecked,
+                  "dependency",
+                  "dependencies",
+                )}{" "}
+                could not be checked for vulnerabilities.
+              </p>
+            )}
+
+            {summary.detailsUnavailable > 0 && (
+              <p>
+                Full details could not be retrieved for{" "}
+                {summary.detailsUnavailable}{" "}
+                {pluralize(
+                  summary.detailsUnavailable,
+                  "advisory",
+                  "advisories",
+                )}.
+              </p>
+            )}
+
+            <p>
+              The results below may be incomplete.
+            </p>
+          </div>
         </div>
       )}
 
@@ -133,7 +172,13 @@ export default function ScanResults({
             Vulnerability matches
           </h2>
           <p className="mt-1 text-sm text-slate-500">
-            Results are grouped by the exact installed package version.
+            {summary.uniqueVulnerabilities}{" "}
+            {pluralize(
+              summary.uniqueVulnerabilities,
+              "unique advisory",
+              "unique advisories",
+            )}{" "}
+            grouped by the exact installed package version.
           </p>
         </div>
 
@@ -177,28 +222,163 @@ export default function ScanResults({
                   </span>
                 </div>
 
-                <div className="mt-4">
-                  <p className="text-xs uppercase tracking-wider text-slate-500">
-                    Advisory IDs
-                  </p>
-                  <ul className="mt-2 flex flex-wrap gap-2">
-                    {match.vulnerabilities.map(
-                      (vulnerability) => (
-                        <li key={vulnerability.id}>
-                          <a
-                            className="inline-flex rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-cyan-300 transition hover:border-cyan-400 hover:text-cyan-200"
-                            href={`https://osv.dev/vulnerability/${encodeURIComponent(
-                              vulnerability.id,
-                            )}`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {vulnerability.id}
-                          </a>
-                        </li>
-                      ),
-                    )}
-                  </ul>
+                <div className="mt-4 space-y-3">
+                  {match.vulnerabilities.map(
+                    (vulnerability) => (
+                      <div
+                        key={vulnerability.id}
+                        className="rounded-xl border border-slate-800 bg-slate-900/70 p-4"
+                      >
+                        {vulnerability.status ===
+                        "unavailable" ? (
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                            <div>
+                              <a
+                                className="font-mono text-sm text-cyan-300 underline decoration-slate-600 underline-offset-4 hover:text-cyan-200"
+                                href={`https://osv.dev/vulnerability/${encodeURIComponent(
+                                  vulnerability.id,
+                                )}`}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                {vulnerability.id}
+                              </a>
+                              <p className="mt-2 text-sm text-amber-200">
+                                Details temporarily unavailable.
+                              </p>
+                            </div>
+
+                            <span className="self-start rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-xs font-semibold uppercase text-slate-300">
+                              Unknown
+                            </span>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                              <div>
+                                <a
+                                  className="font-mono text-sm text-cyan-300 underline decoration-slate-600 underline-offset-4 hover:text-cyan-200"
+                                  href={`https://osv.dev/vulnerability/${encodeURIComponent(
+                                    vulnerability.id,
+                                  )}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  {vulnerability.id}
+                                </a>
+
+                                <p className="mt-2 text-sm leading-6 text-slate-200">
+                                  {vulnerability.summary ??
+                                    "No summary provided by the advisory source."}
+                                </p>
+                              </div>
+
+                              <span
+                                className={`self-start rounded-full border px-3 py-1 text-xs font-semibold uppercase ${severityClasses(
+                                  vulnerability.severity.level,
+                                )}`}
+                              >
+                                {vulnerability.severity.level}
+                              </span>
+                            </div>
+
+                            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                              <div>
+                                <p className="text-xs uppercase tracking-wider text-slate-500">
+                                  Installed version
+                                </p>
+                                <p className="mt-1 font-mono text-sm text-slate-300">
+                                  {match.dependency.version}
+                                </p>
+                              </div>
+
+                              <div>
+                                <p className="text-xs uppercase tracking-wider text-slate-500">
+                                  Known fixed versions
+                                </p>
+                                {vulnerability.fixedVersions.length >
+                                0 ? (
+                                  <div className="mt-1 flex flex-wrap gap-2">
+                                    {vulnerability.fixedVersions.map(
+                                      (version) => (
+                                        <code
+                                          key={version}
+                                          className="rounded bg-slate-800 px-2 py-1 text-xs text-emerald-200"
+                                        >
+                                          {version}
+                                        </code>
+                                      ),
+                                    )}
+                                  </div>
+                                ) : (
+                                  <p className="mt-1 text-sm text-slate-400">
+                                    No fixed version listed
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            {vulnerability.severity.score && (
+                              <div className="mt-4">
+                                <p className="text-xs uppercase tracking-wider text-slate-500">
+                                  Severity source
+                                </p>
+                                <p className="mt-1 break-all font-mono text-xs text-slate-400">
+                                  {vulnerability.severity.source ??
+                                    "OSV"}
+                                  : {vulnerability.severity.score}
+                                </p>
+                              </div>
+                            )}
+
+                            {vulnerability.aliases.length > 0 && (
+                              <div className="mt-4">
+                                <p className="text-xs uppercase tracking-wider text-slate-500">
+                                  Aliases
+                                </p>
+                                <div className="mt-2 flex flex-wrap gap-2">
+                                  {vulnerability.aliases.map(
+                                    (alias) => (
+                                      <code
+                                        key={alias}
+                                        className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-300"
+                                      >
+                                        {alias}
+                                      </code>
+                                    ),
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {vulnerability.references.length > 0 && (
+                              <details className="mt-4 text-sm">
+                                <summary className="cursor-pointer font-medium text-slate-300">
+                                  Show references ({vulnerability.references.length})
+                                </summary>
+                                <ul className="mt-2 space-y-2">
+                                  {vulnerability.references.map(
+                                    (reference) => (
+                                      <li key={reference.url}>
+                                        <a
+                                          className="break-all text-cyan-300 underline decoration-slate-600 underline-offset-4 hover:text-cyan-200"
+                                          href={reference.url}
+                                          target="_blank"
+                                          rel="noreferrer"
+                                        >
+                                          {reference.type}: {reference.url}
+                                        </a>
+                                      </li>
+                                    ),
+                                  )}
+                                </ul>
+                              </details>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    ),
+                  )}
                 </div>
 
                 <details className="mt-4 text-sm text-slate-400">
@@ -223,11 +403,11 @@ export default function ScanResults({
 
       <details className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950/60">
         <summary className="cursor-pointer px-4 py-3 font-semibold text-slate-200">
-            Show all extracted dependencies ({result.dependencies.length})
+          Show all extracted dependencies ({result.dependencies.length})
         </summary>
 
         <div className="border-t border-slate-800">
-            <DependencyList result={result} />
+          <DependencyList result={result} />
         </div>
       </details>
     </section>

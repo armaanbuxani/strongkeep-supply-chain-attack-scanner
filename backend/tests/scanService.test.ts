@@ -29,7 +29,9 @@ const lodashDependency: InstalledDependency = {
 };
 
 describe("scanDependencies", () => {
-  it("maps affected dependencies and calculates distinct counts", async () => {
+  it("fetches unique details once, maps them back to dependencies, and calculates counts", async () => {
+    let requestedDetailIds: string[] = [];
+
     const client: VulnerabilityQueryClient = {
       async queryDependencies() {
         return {
@@ -60,6 +62,71 @@ describe("scanDependencies", () => {
           failedDependencies: [],
         };
       },
+
+      async getVulnerabilityDetails(ids) {
+        requestedDetailIds = ids;
+
+        return {
+          records: [
+            {
+              id: "GHSA-shared",
+              modified: "2026-01-01T00:00:00Z",
+              summary: "Shared vulnerability",
+              database_specific: {
+                severity: "CRITICAL",
+              },
+              affected: [
+                {
+                  package: {
+                    ecosystem: "npm",
+                    name: "axios",
+                  },
+                  ranges: [
+                    {
+                      type: "SEMVER",
+                      events: [
+                        { introduced: "0" },
+                        { fixed: "0.21.2" },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  package: {
+                    ecosystem: "npm",
+                    name: "lodash",
+                  },
+                  ranges: [
+                    {
+                      type: "SEMVER",
+                      events: [
+                        { introduced: "0" },
+                        { fixed: "4.17.12" },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              id: "GHSA-axios-only",
+              modified: "2026-01-02T00:00:00Z",
+              database_specific: {
+                severity: "HIGH",
+              },
+              affected: [
+                {
+                  package: {
+                    ecosystem: "npm",
+                    name: "axios",
+                  },
+                },
+              ],
+            },
+          ],
+          failedVulnerabilityIds: [],
+        };
+      },
     };
 
     const result = await scanDependencies(
@@ -67,6 +134,9 @@ describe("scanDependencies", () => {
       client,
     );
 
+    expect(new Set(requestedDetailIds)).toEqual(
+      new Set(["GHSA-shared", "GHSA-axios-only"]),
+    );
     expect(result.completionStatus).toBe(
       "complete",
     );
@@ -75,9 +145,24 @@ describe("scanDependencies", () => {
       dependenciesUnchecked: 0,
       affectedPackages: 2,
       uniqueVulnerabilities: 2,
+      criticalVulnerabilities: 1,
+      detailsUnavailable: 0,
       findings: 3,
     });
-    expect(result.matches).toHaveLength(2);
+    expect(
+      result.matches[0]?.vulnerabilities[0],
+    ).toMatchObject({
+      status: "available",
+      id: "GHSA-shared",
+      fixedVersions: ["0.21.2"],
+    });
+    expect(
+      result.matches[1]?.vulnerabilities[0],
+    ).toMatchObject({
+      status: "available",
+      id: "GHSA-shared",
+      fixedVersions: ["4.17.12"],
+    });
     expect(result.warnings).toEqual([]);
   });
 
@@ -92,6 +177,13 @@ describe("scanDependencies", () => {
             },
           ],
           failedDependencies: [lodashDependency],
+        };
+      },
+
+      async getVulnerabilityDetails() {
+        return {
+          records: [],
+          failedVulnerabilityIds: [],
         };
       },
     };
@@ -119,6 +211,62 @@ describe("scanDependencies", () => {
     ]);
   });
 
+  it("keeps advisory IDs and marks the scan partial when detail retrieval fails", async () => {
+    const client: VulnerabilityQueryClient = {
+      async queryDependencies() {
+        return {
+          results: [
+            {
+              dependency: axiosDependency,
+              vulnerabilities: [
+                {
+                  id: "GHSA-unavailable",
+                  modified: "2026-01-01T00:00:00Z",
+                },
+              ],
+            },
+          ],
+          failedDependencies: [],
+        };
+      },
+
+      async getVulnerabilityDetails() {
+        return {
+          records: [],
+          failedVulnerabilityIds: [
+            "GHSA-unavailable",
+          ],
+        };
+      },
+    };
+
+    const result = await scanDependencies(
+      [axiosDependency],
+      client,
+    );
+
+    expect(result.completionStatus).toBe("partial");
+    expect(result.summary.detailsUnavailable).toBe(1);
+    expect(result.matches).toEqual([
+      {
+        dependency: axiosDependency,
+        vulnerabilities: [
+          {
+            status: "unavailable",
+            id: "GHSA-unavailable",
+            modified: "2026-01-01T00:00:00Z",
+          },
+        ],
+      },
+    ]);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({
+        code: "OSV_DETAIL_FETCH_FAILED",
+        vulnerabilityCount: 1,
+      }),
+    ]);
+  });
+
   it("throws when every dependency batch fails", async () => {
     const client: VulnerabilityQueryClient = {
       async queryDependencies() {
@@ -128,6 +276,13 @@ describe("scanDependencies", () => {
             axiosDependency,
             lodashDependency,
           ],
+        };
+      },
+
+      async getVulnerabilityDetails() {
+        return {
+          records: [],
+          failedVulnerabilityIds: [],
         };
       },
     };
@@ -153,6 +308,14 @@ describe("scanDependencies", () => {
           failedDependencies: [],
         };
       },
+
+      async getVulnerabilityDetails() {
+        wasCalled = true;
+        return {
+          records: [],
+          failedVulnerabilityIds: [],
+        };
+      },
     };
 
     const result = await scanDependencies([], client);
@@ -163,6 +326,8 @@ describe("scanDependencies", () => {
       dependenciesUnchecked: 0,
       affectedPackages: 0,
       uniqueVulnerabilities: 0,
+      criticalVulnerabilities: 0,
+      detailsUnavailable: 0,
       findings: 0,
     });
   });
